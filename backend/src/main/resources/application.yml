@@ -1,0 +1,72 @@
+spring:
+  application:
+    name: schemasentry-backend
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:schemasentry_meta}}
+    username: ${SPRING_DATASOURCE_USERNAME:${POSTGRES_USER:schemasentry}}
+    password: ${SPRING_DATASOURCE_PASSWORD:${POSTGRES_PASSWORD:}}
+    hikari:
+      maximum-pool-size: 16
+      minimum-idle: 2
+      connection-timeout: 10000
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+server:
+  port: ${SERVER_PORT:8080}
+  error:
+    include-stacktrace: never
+    include-message: never
+    include-exception: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+
+schemasentry:
+  security:
+    jwt-secret: ${JWT_SECRET:}
+    jwt-ttl-seconds: ${JWT_TTL_SECONDS:28800}
+    credentials-master-key: ${CREDENTIALS_MASTER_KEY:}
+    secure-cookies: ${SECURE_COOKIES:false}
+    allow-private-db-hosts: ${ALLOW_PRIVATE_DB_HOSTS:true}
+  ai:
+    base-url: ${AI_SERVICE_URL:http://localhost:8000}
+    service-token: ${INTERNAL_SERVICE_TOKEN:}
+    connect-timeout-ms: ${AI_CONNECT_TIMEOUT_MS:3000}
+    validate-timeout-ms: ${AI_VALIDATE_TIMEOUT_MS:8000}
+    analyze-timeout-ms: ${AI_ANALYZE_TIMEOUT_MS:60000}
+    ruleset-version: ${RULESET_VERSION:1.0.0}
+  jobs:
+    enabled: ${JOB_WORKER_ENABLED:true}
+    max-concurrent-jobs: ${MAX_CONCURRENT_JOBS:4}
+    lease-seconds: ${JOB_LEASE_SECONDS:90}
+    max-attempts: ${JOB_MAX_ATTEMPTS:3}
+    poll-delay-ms: ${JOB_POLL_DELAY_MS:1000}
+  limits:
+    max-sql-bytes: ${MAX_SQL_BYTES:524288}
+    max-code-context-bytes: ${MAX_CODE_CONTEXT_BYTES:262144}
+    db-connect-timeout-seconds: ${DB_CONNECT_TIMEOUT_SECONDS:5}
+    db-query-timeout-seconds: ${DB_QUERY_TIMEOUT_SECONDS:15}
+  risk:
+    medium-threshold: ${RISK_MEDIUM_THRESHOLD:25}
+    high-threshold: ${RISK_HIGH_THRESHOLD:50}
+    critical-threshold: ${RISK_CRITICAL_THRESHOLD:75}
+    require-approval-score: ${REQUIRE_APPROVAL_SCORE:50}

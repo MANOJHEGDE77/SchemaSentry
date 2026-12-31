@@ -1,0 +1,74 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+  }
+
+  * {
+    border-color: theme(colors.zinc.200);
+  }
+
+  .dark * {
+    border-color: theme(colors.zinc.800);
+  }
+}
+
+/* Subtle custom scrollbars for code panes */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(113, 113, 122, 0.35);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(113, 113, 122, 0.55);
+}
+
+/* CodeMirror risk line highlight */
+.cm-risk-line-critical {
+  background-color: rgba(244, 63, 94, 0.16);
+  box-shadow: inset 2px 0 0 #f43f5e;
+}
+
+.cm-risk-line-high {
+  background-color: rgba(249, 115, 22, 0.14);
+  box-shadow: inset 2px 0 0 #f97316;
+}
+
+.cm-risk-line-medium {
+  background-color: rgba(245, 158, 11, 0.12);
+  box-shadow: inset 2px 0 0 #f59e0b;
+}
+
+.cm-risk-line-low {
+  background-color: rgba(16, 185, 129, 0.1);
+  box-shadow: inset 2px 0 0 #10b981;
+}
+
+.cm-editor {
+  height: 100%;
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.cm-editor .cm-scroller {
+  font-family: var(--font-mono);
+  line-height: 1.6;
+}
