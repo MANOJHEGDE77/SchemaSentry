@@ -92,8 +92,9 @@ public class ApprovalService {
         }
 
         boolean isCritical = "CRITICAL".equals(migration.getSeverity());
+        boolean requestedOverride = Boolean.TRUE.equals(req.overrideCritical());
         if ("APPROVED".equals(req.decision()) && isCritical) {
-            if (!req.overrideCritical()) {
+            if (!requestedOverride) {
                 throw ApiException.conflict("CRITICAL_OVERRIDE_REQUIRED",
                         "CRITICAL migrations require explicit Admin/Owner override with justification.");
             }
@@ -113,7 +114,7 @@ public class ApprovalService {
                 rev.getContentHash(),
                 actor.id(),
                 req.decision(),
-                req.overrideCritical() && isCritical && "APPROVED".equals(req.decision()),
+                requestedOverride && isCritical && "APPROVED".equals(req.decision()),
                 req.comment() != null ? req.comment().trim() : null,
                 Instant.now()
         );

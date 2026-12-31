@@ -17,6 +17,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 
 import java.lang.management.ManagementFactory;
@@ -42,6 +43,7 @@ public class AnalysisJobWorker {
     private final AuditService auditService;
     private final JsonHelper jsonHelper;
     private final AppProperties properties;
+    private final TransactionTemplate transactionTemplate;
     private final Semaphore permits;
     private final String workerId;
 
@@ -56,7 +58,8 @@ public class AnalysisJobWorker {
                              AiServiceClient aiClient,
                              AuditService auditService,
                              JsonHelper jsonHelper,
-                             AppProperties properties) {
+                             AppProperties properties,
+                             TransactionTemplate transactionTemplate) {
         this.jdbcTemplate = jdbcTemplate;
         this.jobRepository = jobRepository;
         this.findingRepository = findingRepository;
@@ -69,6 +72,7 @@ public class AnalysisJobWorker {
         this.auditService = auditService;
         this.jsonHelper = jsonHelper;
         this.properties = properties;
+        this.transactionTemplate = transactionTemplate;
         this.permits = new Semaphore(Math.max(1, properties.jobs().maxConcurrentJobs()));
         this.workerId = ManagementFactory.getRuntimeMXBean().getName() + "-" + UUID.randomUUID().toString().substring(0, 8);
     }
@@ -214,99 +218,110 @@ public class AnalysisJobWorker {
         String aiStatus = result.path("aiProviderStatus").asString("FALLBACK_RULE_ONLY");
         String summary = result.path("summaryExplanation").asString("");
         String execNotes = result.path("executionNotes").asString("");
-        String modelVer = result.path("modelVersion").isNull() ? null : result.path("modelVersion").asString(null);
+        String modelVer = result.path("modelVersion").isNull() || result.path("modelVersion").isMissingNode()
+                ? null : result.path("modelVersion").asString(null);
         String rulesetVer = result.path("rulesetVersion").asString(properties.ai().rulesetVersion());
         long durationMs = result.path("durationMs").asLong(0);
 
-        // Lease-guarded update prevents a slow zombie worker from overwriting a retried attempt
-        int updated = jdbcTemplate.update("""
-                UPDATE analysis_jobs
-                SET status = 'COMPLETED',
-                    ai_provider_status = ?,
-                    deterministic_score = ?,
-                    ai_adjustment = ?,
-                    final_score = ?,
-                    severity = ?,
-                    summary_explanation = ?,
-                    lock_analysis_json = ?::jsonb,
-                    schema_impact_json = ?::jsonb,
-                    app_compatibility_json = ?::jsonb,
-                    recommendations_json = ?::jsonb,
-                    execution_notes = ?,
-                    model_version = ?,
-                    ruleset_version = ?,
-                    duration_ms = ?,
-                    error_code = NULL,
-                    error_message = NULL,
-                    locked_by = NULL,
-                    lease_expires_at = NULL,
-                    completed_at = NOW(),
-                    updated_at = NOW()
-                WHERE id = ? AND status = 'RUNNING' AND locked_by = ?
-                """,
-                aiStatus, detScore, aiAdj, finalScore, severity, summary,
-                result.path("lockAnalysis").toString(),
-                result.path("schemaImpact").toString(),
-                result.path("appCompatibility").toString(),
-                result.path("recommendations").toString(),
-                execNotes, modelVer, rulesetVer, durationMs,
-                job.getId(), workerId
-        );
+        transactionTemplate.executeWithoutResult(status -> {
+            // Lease-guarded update prevents a slow zombie worker from overwriting a retried attempt
+            int updated = jdbcTemplate.update("""
+                    UPDATE analysis_jobs
+                    SET status = 'COMPLETED',
+                        ai_provider_status = ?,
+                        deterministic_score = ?,
+                        ai_adjustment = ?,
+                        final_score = ?,
+                        severity = ?,
+                        summary_explanation = ?,
+                        lock_analysis_json = ?::jsonb,
+                        schema_impact_json = ?::jsonb,
+                        app_compatibility_json = ?::jsonb,
+                        recommendations_json = ?::jsonb,
+                        execution_notes = ?,
+                        model_version = ?,
+                        ruleset_version = ?,
+                        duration_ms = ?,
+                        error_code = NULL,
+                        error_message = NULL,
+                        locked_by = NULL,
+                        lease_expires_at = NULL,
+                        completed_at = NOW(),
+                        updated_at = NOW()
+                    WHERE id = ? AND status = 'RUNNING' AND locked_by = ?
+                    """,
+                    aiStatus, detScore, aiAdj, finalScore, severity, summary,
+                    jsonNodeOrNull(result, "lockAnalysis"),
+                    jsonNodeOrNull(result, "schemaImpact"),
+                    jsonNodeOrNull(result, "appCompatibility"),
+                    jsonNodeOrNull(result, "recommendations"),
+                    execNotes, modelVer, rulesetVer, durationMs,
+                    job.getId(), workerId
+            );
 
-        if (updated == 0) {
-            log.warn("Skipped stale worker completion for job {} (workerId={})", job.getId(), workerId);
-            return;
-        }
-
-        findingRepository.deleteByJobId(job.getId());
-        JsonNode findingsNode = result.path("findings");
-        if (findingsNode.isArray()) {
-            List<AnalysisFindingEntity> entities = new ArrayList<>();
-            for (JsonNode f : findingsNode) {
-                entities.add(new AnalysisFindingEntity(
-                        UUID.randomUUID(),
-                        job.getId(),
-                        truncate(f.path("ruleCode").asString("UNKNOWN"), 64),
-                        truncate(f.path("category").asString("OTHER"), 32),
-                        truncate(f.path("severity").asString("LOW"), 16),
-                        truncate(f.path("source").asString("DETERMINISTIC"), 16),
-                        f.path("lineStart").isNull() || f.path("lineStart").isMissingNode() ? null : f.path("lineStart").asInt(),
-                        f.path("lineEnd").isNull() || f.path("lineEnd").isMissingNode() ? null : f.path("lineEnd").asInt(),
-                        f.path("affectedObject").isNull() || f.path("affectedObject").isMissingNode()
-                                ? null : truncate(f.path("affectedObject").asString(), 255),
-                        truncate(f.path("title").asString("Finding"), 255),
-                        f.path("description").asString(""),
-                        f.path("evidenceSql").isNull() || f.path("evidenceSql").isMissingNode() ? null : f.path("evidenceSql").asString(),
-                        f.path("mitigation").isNull() || f.path("mitigation").isMissingNode() ? null : f.path("mitigation").asString(),
-                        f.path("scoreImpact").asInt(0)
-                ));
+            if (updated == 0) {
+                log.warn("Skipped stale worker completion for job {} (workerId={})", job.getId(), workerId);
+                return;
             }
-            findingRepository.saveAll(entities);
-        }
 
-        jdbcTemplate.update("""
-                UPDATE migrations
-                SET status = CASE WHEN status IN ('APPROVED', 'PENDING_APPROVAL', 'EXECUTED_EXTERNALLY') THEN status ELSE 'ANALYZED' END,
-                    risk_score = ?,
-                    severity = ?,
-                    latest_job_id = ?,
-                    updated_at = NOW()
-                WHERE id = ? AND latest_revision_id = ?
-                """,
-                finalScore, severity, job.getId(), migration.getId(), revision.getId()
-        );
-
-        ProjectEntity project = projectRepository.findById(migration.getProjectId()).orElse(null);
-        if (project != null) {
-            auditService.recordSystem(project.getOrganizationId(), project.getId(),
-                    "ANALYSIS_JOB", job.getId(), "ANALYSIS_COMPLETED", job.getCorrelationId(),
-                    Map.of(
-                            "migrationId", migration.getId().toString(),
-                            "finalScore", finalScore,
-                            "severity", severity,
-                            "aiProviderStatus", aiStatus
+            findingRepository.deleteByJobId(job.getId());
+            JsonNode findingsNode = result.path("findings");
+            if (findingsNode.isArray()) {
+                List<AnalysisFindingEntity> entities = new ArrayList<>();
+                for (JsonNode f : findingsNode) {
+                    entities.add(new AnalysisFindingEntity(
+                            UUID.randomUUID(),
+                            job.getId(),
+                            truncate(f.path("ruleCode").asString("UNKNOWN"), 64),
+                            truncate(f.path("category").asString("OTHER"), 32),
+                            truncate(f.path("severity").asString("LOW"), 16),
+                            truncate(f.path("source").asString("DETERMINISTIC"), 16),
+                            f.path("lineStart").isNull() || f.path("lineStart").isMissingNode() ? null : f.path("lineStart").asInt(),
+                            f.path("lineEnd").isNull() || f.path("lineEnd").isMissingNode() ? null : f.path("lineEnd").asInt(),
+                            f.path("affectedObject").isNull() || f.path("affectedObject").isMissingNode()
+                                    ? null : truncate(f.path("affectedObject").asString(), 255),
+                            truncate(f.path("title").asString("Finding"), 255),
+                            f.path("description").asString(""),
+                            f.path("evidenceSql").isNull() || f.path("evidenceSql").isMissingNode() ? null : f.path("evidenceSql").asString(),
+                            f.path("mitigation").isNull() || f.path("mitigation").isMissingNode() ? null : f.path("mitigation").asString(),
+                            f.path("scoreImpact").asInt(0)
                     ));
+                }
+                findingRepository.saveAll(entities);
+            }
+
+            jdbcTemplate.update("""
+                    UPDATE migrations
+                    SET status = CASE WHEN status IN ('APPROVED', 'PENDING_APPROVAL', 'EXECUTED_EXTERNALLY') THEN status ELSE 'ANALYZED' END,
+                        risk_score = ?,
+                        severity = ?,
+                        latest_job_id = ?,
+                        updated_at = NOW()
+                    WHERE id = ? AND latest_revision_id = ?
+                    """,
+                    finalScore, severity, job.getId(), migration.getId(), revision.getId()
+            );
+
+            ProjectEntity project = projectRepository.findById(migration.getProjectId()).orElse(null);
+            if (project != null) {
+                auditService.recordSystem(project.getOrganizationId(), project.getId(),
+                        "ANALYSIS_JOB", job.getId(), "ANALYSIS_COMPLETED", job.getCorrelationId(),
+                        Map.of(
+                                "migrationId", migration.getId().toString(),
+                                "finalScore", finalScore,
+                                "severity", severity,
+                                "aiProviderStatus", aiStatus
+                        ));
+            }
+        });
+    }
+
+    private String jsonNodeOrNull(JsonNode parent, String field) {
+        JsonNode child = parent.path(field);
+        if (child.isMissingNode() || child.isNull()) {
+            return "null";
         }
+        return child.toString();
     }
 
     private void markFailed(UUID jobId, String errorCode, String errorMessage,

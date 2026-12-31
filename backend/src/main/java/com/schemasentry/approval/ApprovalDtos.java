@@ -16,7 +16,7 @@ public final class ApprovalDtos {
             @NotBlank @Size(min = 64, max = 64) String contentHash,
             @NotBlank @Pattern(regexp = "APPROVED|REJECTED|CHANGES_REQUESTED") String decision,
             @Size(max = 2000) String comment,
-            boolean overrideCritical
+            Boolean overrideCritical
     ) {}
 
     public record ApprovalDto(

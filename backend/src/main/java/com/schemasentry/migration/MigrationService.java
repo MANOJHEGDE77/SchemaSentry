@@ -11,8 +11,11 @@ import com.schemasentry.connection.DatabaseConnectionRepository;
 import com.schemasentry.migration.MigrationDtos.*;
 import com.schemasentry.project.ProjectEntity;
 import com.schemasentry.project.ProjectRepository;
+import jakarta.persistence.criteria.Predicate;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
@@ -61,13 +64,31 @@ public class MigrationService {
         ProjectEntity project = requireProject(projectId);
         accessControl.requireOrgRole(actor.id(), project.getOrganizationId(), OrgRole.DEVELOPER);
         int safeSize = Math.min(Math.max(size, 1), 100);
-        return migrationRepository.search(
-                projectId,
-                blankToNull(status),
-                blankToNull(severity),
-                connectionId,
-                blankToNull(q),
-                PageRequest.of(Math.max(page, 0), safeSize)
+        String cleanStatus = blankToNull(status);
+        String cleanSeverity = blankToNull(severity);
+        String cleanQ = blankToNull(q);
+
+        Specification<MigrationEntity> spec = (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            predicates.add(cb.equal(root.get("projectId"), projectId));
+            if (cleanStatus != null) {
+                predicates.add(cb.equal(root.get("status"), cleanStatus));
+            }
+            if (cleanSeverity != null) {
+                predicates.add(cb.equal(root.get("severity"), cleanSeverity));
+            }
+            if (connectionId != null) {
+                predicates.add(cb.equal(root.get("connectionId"), connectionId));
+            }
+            if (cleanQ != null) {
+                predicates.add(cb.like(cb.lower(root.get("title")), "%" + cleanQ.toLowerCase(Locale.ROOT) + "%"));
+            }
+            return cb.and(predicates.toArray(new Predicate[0]));
+        };
+
+        return migrationRepository.findAll(
+                spec,
+                PageRequest.of(Math.max(page, 0), safeSize, Sort.by(Sort.Direction.DESC, "updatedAt"))
         ).map(this::toSummaryDto);
     }
 

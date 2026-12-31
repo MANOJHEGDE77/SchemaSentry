@@ -33,11 +33,12 @@ public class PgIntrospectionService {
         List<String> warnings = new ArrayList<>();
         try (Connection jdbc = openReadOnlyConnection(conn)) {
             String pgVersion = "";
-            try (PreparedStatement ps = jdbc.prepareStatement("SELECT version()");
-                 ResultSet rs = ps.executeQuery()) {
+            try (PreparedStatement ps = jdbc.prepareStatement("SELECT version()")) {
                 ps.setQueryTimeout(properties.limits().dbQueryTimeoutSeconds());
-                if (rs.next()) {
-                    pgVersion = rs.getString(1);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        pgVersion = rs.getString(1);
+                    }
                 }
             }
 
@@ -351,7 +352,6 @@ public class PgIntrospectionService {
         props.setProperty("options", "-c default_transaction_read_only=on -c statement_timeout="
                 + (properties.limits().dbQueryTimeoutSeconds() * 1000));
         props.setProperty("ApplicationName", "SchemaSentry-Introspector");
-        DriverManager.setLoginTimeout(properties.limits().dbConnectTimeoutSeconds());
         Connection jdbc = DriverManager.getConnection(url, props);
         jdbc.setReadOnly(true);
         return jdbc;

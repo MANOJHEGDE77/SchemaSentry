@@ -14,7 +14,7 @@ public final class ConnectionDtos {
             @NotBlank @Size(min = 2, max = 160) String name,
             @NotBlank @Pattern(regexp = "DEV|STAGING|PROD") String environment,
             @NotBlank @Size(max = 255) String host,
-            @Min(1) @Max(65535) int port,
+            @NotNull @Min(1) @Max(65535) Integer port,
             @NotBlank @Size(max = 160) String databaseName,
             @NotBlank @Size(max = 160) String username,
             @NotBlank @Size(max = 512) String password,

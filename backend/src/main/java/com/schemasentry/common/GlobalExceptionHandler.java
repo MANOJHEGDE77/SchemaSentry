@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
@@ -42,6 +43,11 @@ public class GlobalExceptionHandler {
             errors.putIfAbsent(err.getField(), err.getDefaultMessage());
         }
         return build(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "One or more fields are invalid.", errors);
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ErrorResponse> handleUnreadableJson(HttpMessageNotReadableException ex) {
+        return build(HttpStatus.BAD_REQUEST, "INVALID_JSON", "Request body is missing or malformed JSON.", null);
     }
 
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
